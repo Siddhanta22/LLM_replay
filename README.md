@@ -1,161 +1,211 @@
 # Rewind
 
-**Record a browser workflow once with an LLM, then replay it forever without one.**
+Let an LLM work out a web app once, then let any agent replay that work without the LLM.
 
-Many back-office systems (core banking screens, servicing tools, admin consoles) have no API, so the only way in is to drive the UI like a person would. Letting an LLM operate the UI on every request works, but it is slow, costs money on every call, can behave differently each time, and sends every customer's data through a model.
+## What this is
 
-Rewind splits the problem in two:
+Plenty of useful software only has a screen. A legacy admin console, an old servicing tool, a vendor portal: no API, no webhooks, just forms and buttons. If you want an AI agent to use one of those, the usual answer is to hand it a browser and let it figure the page out on every request. That works, but each call is slow, costs tokens, can go differently from one run to the next, and pushes whatever is on the screen (account numbers, balances) through a model.
 
-1. **Discovery.** A Claude agent, driving a real browser through Playwright, figures out how to complete a task once (for example, apply for a loan).
-2. **Replay.** That successful run is compiled into a typed, versioned **artifact**. A deterministic replay engine executes the artifact on every future call with different input values, no LLM involved, and reports back a structured result.
+Rewind takes the other route. Claude explores the app one time, and the successful run is saved as a typed recipe called an artifact. After that, a plain replay engine follows the recipe with different input values and no LLM at all. An MCP server then publishes each recipe as a tool, so an agent just calls `request_loan(...)` and never touches a browser.
 
-Built and tested against [ParaBank](https://parabank.parasoft.com), a banking demo app, either the public site or a local Docker copy. Three capabilities are recorded so far: `login`, `request_loan`, and `get_account_overview`.
+I built and tested it against [ParaBank](https://parabank.parasoft.com), a banking demo app from Parasoft. ParaBank is a customer facing site, so inside it Rewind does what any logged in customer can do. The point is the technique, which doesn't care whether the screen belongs to a customer portal or an internal tool.
+
+Three workflows are recorded so far: `login`, `request_loan` and `get_account_overview`.
+
+## The idea, in two phases
+
+**Recording (discovery).** An operator, not the agent, gives Claude a goal such as "submit a loan request" along with example values. Claude works through the page one action at a time. It looks at the page, picks one action, Playwright performs it, and the new page state goes back to Claude. When Claude decides the goal is met, it says so and describes what the final page showed. The whole run is then compiled into an artifact.
+
+**Replay.** To run the workflow again, the replay engine loads the artifact, drops the real values into its placeholders, and has Playwright carry out each step. Nothing in this loop makes a decision. It checks the final page against what the recording expected, reads the outputs off the page, and returns a structured result.
+
+So the thinking is paid for once. Recording is the slow, costly and flexible part. Replay is the fast, free and repeatable part.
+
+Agents can only replay. They can't trigger a recording, which keeps costs predictable and means a person has looked at every workflow before it runs unattended.
+
+## What each piece is for
+
+| Piece | What it does here |
+|---|---|
+| Claude (Anthropic API) | The decision maker, during recording only. It reads the page, chooses the next action and says when the goal is reached. It plays no part in replay. |
+| Playwright | Drives a real Chromium browser. It is Claude's eyes, because it turns each page into an accessibility tree (a short list of roles and names that works even on old markup with no test ids), and its hands, because it does the clicking, typing and dropdown picking. Replay uses it too, with nobody steering. |
+| Pydantic | Defines the artifact as a typed, versioned schema, so a recording is data you can validate, diff and review, not a chat transcript. |
+| Replay engine | Plain Python. It swaps placeholders for real values, finds each element using the locator saved at recording time (with a fallback), waits for the expected end state, reads the outputs and labels the result as success, known outcome or hard failure. |
+| MCP server | Turns each artifact into a tool an agent can call. It validates the arguments, applies the safety rules, runs the replay and sends back a small JSON reply. |
+| Docker | Runs ParaBank locally, so tests don't depend on a public demo that wipes its own data. |
+
+## How a call flows
+
+```mermaid
+flowchart LR
+    subgraph record["Recording: once, by the operator"]
+        goal["Goal and example values"] --> loop["Claude and Playwright explore the app"]
+        loop --> compile["Compile the successful run"]
+        compile --> artifact[("Artifact, JSON")]
+    end
+    subgraph run["Running: every time, no LLM"]
+        agent["Agent calls a tool"] --> server["MCP server: validate and check safety rules"]
+        server --> replay["Replay engine and Playwright"]
+        replay --> result["success, known outcome or hard failure"]
+    end
+    artifact --> server
+```
+
+Here is one loan request followed all the way through:
+
+1. You tell an MCP connected agent: "request a loan of 200 with 20 down from account 12900."
+2. The agent already has the tool list, which the server built from the artifacts when the session started. It matches your sentence to `request_loan` and sends the tool name and the values. Matching is the agent's job. The server never sees your words.
+3. The server checks that the tool exists, that the values have the right types, and that the amount is under the approval limit.
+4. It opens a headless browser and replays `login` with credentials from its own `.env`, then replays `request_loan`: type the amount, type the down payment, pick the account from the dropdown, click Apply Now.
+5. It waits for the "Loan Request Processed" page, reads the status and the new account number off it, and replies with JSON.
+6. The agent turns that reply into a sentence for you.
+
+A denied loan comes back as a normal result with `status: Denied`, because the workflow worked and the answer was no. A hard failure is reserved for something actually breaking, like a missing button, and it names the step that failed.
 
 ## Results
 
-Measured on the `request_loan` capability (`python -m src.benchmark`, 2026-09-20, headless Chromium, `claude-sonnet-5`):
+Measured on `request_loan` with `python -m src.benchmark` on 2026-09-20, headless Chromium, `claude-sonnet-5`, against the public ParaBank site.
 
 | | Discovery (LLM loop) | Replay (no LLM) |
 |---|---|---|
 | Runs | 3 | 20 |
 | Success rate | 100% | 100% |
-| Time for the loan step, median | 13.1 s (range 12.5 to 13.3) | **0.41 s** (range 0.39 to 0.57) |
+| Time for the loan step, median | 13.1 s (range 12.5 to 13.3) | 0.41 s (range 0.39 to 0.57) |
 | Time including login, median | n/a | 1.54 s (p95 1.87) |
-| LLM API calls per run | 6 | **0** (measured, see below) |
-| Tokens per run (in / out) | ~34,400 / ~1,000 | 0 / 0 |
-| Est. cost per run | ~$0.08 | **$0** |
+| LLM API calls per run | 6 | 0 |
+| Tokens per run, in and out | about 34,400 and 1,000 | 0 and 0 |
+| Estimated cost per run | about $0.08 | $0 |
 
-- Replay is about **32x faster** than discovery for the same step, and its timing is nearly constant.
-- The benchmark also found a bottleneck in replay itself: it slept a fixed 1 s after every step, so the loan step took 3.7 s. Replacing that with a wait for the page state replay actually needs cut it to 0.41 s.
-- "0 LLM calls" is measured, not assumed: the benchmark instruments the Anthropic client during replay and counts calls.
-- Cost uses Claude Sonnet 5 list pricing ($2 input / $10 output per 1M tokens).
-- Caveats: discovery is only 3 runs, and everything was measured over the internet against the public demo app (a local Docker copy will give different timings). Runs are paced 8 s apart (`--delay`) because the demo site's Cloudflare rate limiter temporarily banned a faster burst during development. Raw data: [`benchmarks/results.json`](benchmarks/results.json).
+Replay is roughly 32 times faster for the same step, and its timing barely moves from run to run. The zero is measured: the benchmark wraps the Anthropic client during replay and counts calls. Cost uses Claude Sonnet 5 list pricing of $2 per million input tokens and $10 per million output tokens.
 
-## How it works
+The benchmark also caught a slowdown in my own code. Replay used to sleep for a fixed second after every step, which made the loan step take 3.7 s. Swapping that for a wait on the page state replay actually needs brought it down to 0.41 s.
 
-```mermaid
-flowchart LR
-    goal["Goal + target URL"] --> discovery["Discovery: Claude tool-use loop + Playwright"]
-    discovery -->|successful run| compile["Compile"]
-    compile --> artifact[("Artifact: typed, versioned JSON")]
-    artifact --> replay["Replay engine, no LLM"]
-    params["Input values"] --> replay
-    replay --> result["Result: success / known outcome / hard failure"]
-```
+Take the numbers with some salt. Discovery was only run 3 times, everything went over the internet to a public demo app, and runs are spaced 8 seconds apart (`--delay`) because that site's Cloudflare rate limiter once banned me for going faster. Raw data is in [`benchmarks/results.json`](benchmarks/results.json).
 
-- **The agent observes the page as an accessibility tree**, not screenshots or raw HTML, so it works on legacy markup with no test IDs. Where the tree alone isn't enough (unlabeled form fields), the observation is augmented with real `id`/`name` attributes from the DOM.
-- **The artifact is a Pydantic model** (`src/schema.py`): ordered steps, each with a locator that carries a fallback chain and the reasoning for choosing it, `{placeholder}` values for inputs, declared inputs/outputs, a success checkpoint, and known alternate outcomes. It is decoupled from the raw LLM transcript.
-- **Replay is deliberately dull.** Placeholder substitution is a plain string swap, locators are resolved with the same selector logic discovery used, and the final page is classified as `success`, `known_outcome`, or `hard_failure` (with the failing step, what was expected, and what was observed). A denied loan is a normal result, not a failure.
-- **Safety is enforced where actions execute**, not in the model's reasoning: a domain/route/action allowlist, a confirmation gate for risky actions (large loan amounts), and secret redaction across everything written to disk.
-- **Human handoff:** when discovery gets stuck, replay fails, or a risky action needs approval, the run pauses on the *same live browser session*, a person takes over, and the run resumes.
+## Guardrails
 
-More detail, including real bugs found along the way, is in [`REPORT.md`](REPORT.md).
+These rules are enforced in the code that performs each action, not in anything the model is asked to remember, so they hold whether Claude or a saved artifact is the one asking.
 
-## Quick start
+**Where it can go.** An allowlist of domains, routes and action types. A step that tries to open another site is refused.
+
+**What it can do without asking.** Risky steps need approval when a parameter is over its limit. The limits live in `approval_thresholds` in `src/safety/config.py`, and the default is a `loan_amount` of 5000. In the terminal, the run stops on the pre filled form and waits for you. Where nobody can be asked, which means the MCP server or `--no-escalation`, the request is refused instead of run. A value that can't be read as a number counts as over the limit.
+
+**What it never writes down.** Passwords and other secrets are redacted from everything written to the run logs. This exists because I once found a real password in six log files.
+
+**Who holds the keys.** The login stays in the server's `.env`. The agent supplies only the workflow's own inputs and never sees a credential.
+
+**When something breaks.** In the terminal, a stuck recording or a failed replay step pauses on the same live browser. You fix it by hand, press Enter, and the run picks up from there.
+
+## Run it yourself
+
+You need Python 3.10 or newer and Docker. An Anthropic API key is only needed if you want to record new workflows.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium
+cp .env.example .env
 ```
 
-**Run ParaBank locally (recommended).** The public demo wipes its database every so often, which deletes any account you register and makes runs flaky. Its official Docker image gives you a stable copy with a seeded demo user, so there's nothing to register:
+Start ParaBank locally. The public demo wipes its database every so often, which deletes any account you register and makes runs flaky. The official image gives you a stable copy with a seeded user:
 
 ```bash
 docker run -d --name parabank --platform linux/amd64 -p 8080:8080 parasoft/parabank
 ```
 
-The first request builds the demo data, which takes a minute or two (the image is `amd64`, so it runs under emulation on Apple Silicon). After that, `http://localhost:8080/parabank` is ready.
-
-Copy `.env.example` to `.env` and fill it in. For the local copy:
+The first request builds the demo data, which can take a few minutes, especially on Apple Silicon where the image runs under emulation. Then fill in `.env`:
 
 ```
-ANTHROPIC_API_KEY=          # only needed for discovery and the benchmark's discovery runs
+ANTHROPIC_API_KEY=            # only for recording and the benchmark's discovery runs
 PARABANK_BASE_URL=http://localhost:8080/parabank
 PARABANK_USERNAME=john
 PARABANK_PASSWORD=demo
 PARABANK_ACCOUNT_ID=12345
 ```
 
-To use the public demo instead, leave `PARABANK_BASE_URL` empty and register a throwaway account at `https://parabank.parasoft.com/parabank/register.htm` (fake data only). If login suddenly fails there, the database reset: register again and update `.env`.
+To use the public demo instead, leave `PARABANK_BASE_URL` empty and register a throwaway account at `https://parabank.parasoft.com/parabank/register.htm`, with fake data only. Artifacts always store the public URL and get pointed at whichever instance you configured when they run, so the same files work with either.
 
-Artifacts always record the public URL, so they work with either. `PARABANK_BASE_URL` only decides which instance a run drives.
-
-**Replay the included artifacts (no API key needed):**
+**Replay a workflow from the terminal (no API key):**
 
 ```bash
+python -m src.replay.run --capability get_account_overview
+
 python -m src.replay.run --capability request_loan \
-    --param loan_amount=100 --param down_payment=10 --param from_account_id=<your account>
+    --param loan_amount=100 --param down_payment=10 --param from_account_id=12345
 ```
 
-This logs in using the `login` artifact and submits the loan request using the `request_loan` artifact in the same browser session, then prints a structured result:
+Each command logs in with the `login` artifact and then runs the one you named in the same browser session. You get something like:
 
 ```
 call 0 (login): status=success outputs={} outcome_id=None
-call 1 (request_loan): status=success outputs={'status': 'Approved'} outcome_id=None
+call 1 (request_loan): status=success outputs={'status': 'Approved', 'new_account_number': '14121'} outcome_id=None
 ```
 
-**Record a capability yourself (needs `ANTHROPIC_API_KEY`):**
+A missing or malformed `--param` is rejected before any browser opens. The window is visible by default so you can step in during a handoff. Add `--headless` to hide it, or `--no-escalation` to never pause for a person, which also means anything needing approval is refused.
+
+**Record a new workflow (needs the API key, costs a few cents):** add a task to `src/discovery/tasks.py` with the goal, example inputs and, for outputs, where on the page to read them, then run:
 
 ```bash
-python -m src.discovery.run --capability login
-python -m src.discovery.run --capability request_loan
+python -m src.discovery.run --capability <name>
 ```
 
-**Reproduce the benchmark:**
+Claude explores the page, and on success the artifact is written to `artifacts/<name>.json`.
 
-```bash
-python -m src.benchmark --discoveries 3 --replays 20
-```
-
-Both `run` commands open a visible browser by default so a human can step in during a handoff. Pass `--headless` to hide the window and `--no-escalation` to never pause for a human. The safety rules still apply: a call that needs approval (for example a loan above the limit) is refused instead of run, since there is no one to ask. Tests: `python -m pytest tests/ -q`.
-
-## Use it from an AI agent (MCP)
-
-`src/mcp_server.py` publishes every recorded capability as a typed [MCP](https://modelcontextprotocol.io) tool, so any MCP-capable agent can call `request_loan(loan_amount, down_payment, from_account_id)` like a function. The tool list is generated from the artifacts in `artifacts/`, so recording a new capability adds a new tool.
-
-To connect it to Claude Code, from the repo root:
+**Let an agent call it through MCP.** `src/mcp_server.py` publishes every artifact in `artifacts/` as a typed tool, so recording a workflow adds a tool with no server changes. To connect it to Claude Code, from the repo root:
 
 ```bash
 claude mcp add rewind -- .venv/bin/python -m src.mcp_server
 ```
 
-Any other MCP client works the same way: run `python -m src.mcp_server` from the repo root over stdio. The server reads its login and `PARABANK_BASE_URL` from the repo's `.env`, so it targets the same instance as the CLI. With the artifacts in this repo it exposes two tools: `request_loan` and `get_account_overview` (no inputs; returns every account with its balance and the total).
+Then start a new session in that folder. The tool list loads when the session starts, so restart it after recording something new. Any other MCP client can run `python -m src.mcp_server` from the repo root over stdio. If Claude Code has the repo open it may run the terminal commands itself instead of using the tools, so ask it to "use the rewind tool", or open a session in an empty folder to see the MCP path on its own. A call that fails comes back with the failing step and what was expected, while the page text stays in local logs under `runs/` because it can contain customer data.
 
-Design choices:
+**Benchmark and tests:**
 
-- **The agent never sees credentials.** Login runs server-side from `.env`; the agent only supplies the capability's own inputs.
-- **Risky calls are refused, not run.** A loan above the auto-approval limit returns `needs_human_approval`, because nobody is at a terminal to confirm it.
-- **Failures are described, not dumped.** A failed call tells the agent which step failed and what was expected. The observed page text stays in local logs under `runs/`, since it can contain customer data.
-- **One browser at a time.** Calls are serialized; each gets a fresh headless browser and session.
+```bash
+python -m src.benchmark --discoveries 3 --replays 20
+python -m pytest tests/ -q
+```
 
-## Project structure
+The tests run against local pages and need no network or API key.
+
+## Project layout
 
 ```
 src/
-  schema.py            artifact schema (Artifact, Step, Locator, Condition, ...)
-  discovery/           Claude tool-use loop, browser tools, compile-to-artifact
-  replay/              deterministic execution: locators, checkpoint, extraction, engine
-  safety/              allowlist, risk classification, redaction
+  schema.py            the artifact schema: Artifact, Step, Locator, Condition, Extract
+  discovery/           Claude loop, browser tools, task definitions, compile step
+  replay/              locators, checkpoint, output extraction, validation, engine
+  safety/              allowlist, approval rules, redaction
   escalation/          human handoff
-  observability/       structured run logs and screenshots
-  config.py            which ParaBank instance to drive (PARABANK_BASE_URL)
-  mcp_server.py        MCP server exposing recorded capabilities as agent tools
-  benchmark.py         discovery vs replay benchmark
-artifacts/             saved capability artifacts (JSON)
+  observability/       run logs and screenshots
+  config.py            which ParaBank instance to drive
+  mcp_server.py        the MCP server
+  benchmark.py         discovery against replay
+artifacts/             recorded workflows, as JSON
 benchmarks/            benchmark results
-evidence/              logs and screenshots from real discovery and replay runs
+tests/                 unit tests
 ```
 
-## Limitations and roadmap
+Design notes, including the bugs I found by using it, are in [`REPORT.md`](REPORT.md).
 
-Honest list of what this is not yet:
+## Where it falls short
 
-- Only tested against ParaBank, with three capabilities (login, request loan, account overview).
-- No retry tier: a transient failure (including a rate limit from the demo site) is an immediate hard failure with diagnostics, not a retried step.
-- Output extraction is schema-driven (an `extract` rule per output: a regex or a table's rows), but the rules are written by hand against the page markup, not discovered by Claude. `request_loan` still reads its outputs through a small code registry (`src/replay/extractors.py`) until it is migrated.
-- `get_account_overview` returns every account, so an account with many rows makes a large tool result for an agent. There is no paging or limit yet.
-- Secret redaction infers sensitive fields from parameter names; there is no per-field sensitivity flag in the schema yet.
+- It has only been tried on ParaBank, with three workflows, and ParaBank is a customer site. I haven't pointed it at anything internal.
+- There is no retry. A transient failure, like a rate limit, is an immediate hard failure with diagnostics.
+- The MCP server has no authentication and logs in as one shared user. That is fine for a local server on your own machine. A real deployment would need callers to identify themselves, a secrets manager instead of a `.env` file, and per user credentials only with consent.
+- Through MCP there is no live approval. A risky request is refused, and nobody can approve it on the spot.
+- Where an output sits on the page is written by hand as an `extract` rule (a regex or a table). Claude doesn't discover it, and `request_loan` still reads its outputs through a small code registry.
+- Replay can't adapt. If the page changes, the locator stops matching and the run fails with the step named. The fix today is to record the workflow again.
+- `get_account_overview` returns every account, which is a large reply for a customer with many. There is no paging.
+- Secrets are redacted by guessing from field names like `password`. The schema has no per field flag yet.
 
-Next: retry with backoff, CI that runs the tests and a replay against the ParaBank Docker image, moving `request_loan`'s outputs into its artifact, more capabilities (transfer funds, find transactions), and a second app variant to demonstrate artifact reuse across similar systems.
+## Where it could go
+
+- Retry with backoff for transient failures.
+- CI on GitHub that starts the ParaBank container and runs the tests and a real replay.
+- An approval queue for the MCP path, so a person can approve a held request instead of it being refused, plus an audit log of every tool call.
+- Authentication on the server and per user credentials.
+- Self repair: when a replay hard fails because a page changed, re record the workflow and let a person approve the new version.
+- Having Claude propose the `extract` rules and moving `request_loan` off the code registry.
+- More workflows, starting with transfer funds, find transactions and bill pay, and a second app to show one recording approach working across different systems.
+- A small web console for run history, screenshots and approvals.
