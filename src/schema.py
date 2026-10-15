@@ -2,7 +2,7 @@
 
 Produced once by discovery (see src/discovery/compile.py), consumed on every
 call by replay (see src/replay/engine.py). Decoupled from the raw discovery
-transcript on purpose - see REPORT.md, "Artifact schema".
+transcript on purpose.
 """
 
 from typing import Literal
@@ -20,9 +20,9 @@ class Locator(BaseModel):
 
     strategy is tried first; fallback (if present) is tried if the primary
     strategy finds nothing. Chosen at discovery time by whichever strategy
-    Claude's tool call actually resolved against - see REPORT.md,
-    "Determinism & error handling" for why accessible-name isn't always
-    available on legacy markup and id/structural fallbacks exist.
+    Claude's tool call actually resolved against. Accessible-name isn't
+    always available on legacy markup, which is why the id and structural
+    fallbacks exist.
     """
 
     strategy: Literal["accessible_name", "id_attribute", "css", "structural"]

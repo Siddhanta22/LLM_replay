@@ -3,8 +3,7 @@ made and Playwright executed, in order, including any wrong turns.
 
 Read exactly once, by compile.py, to produce the Artifact on success. Saved
 to /evidence/ regardless of outcome, as a human-debuggable audit trail.
-Never read by replay - see REPORT.md, "Architecture" for why the artifact
-is deliberately decoupled from this.
+Never read by replay, so the artifact stays deliberately decoupled from it.
 """
 
 from datetime import datetime, timezone

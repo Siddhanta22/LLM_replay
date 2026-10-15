@@ -1,7 +1,7 @@
 """The Claude tool-use loop: observe -> decide -> act -> repeat, until
 Claude calls finish() or a stop condition fires. Several choices here
 (form-element grounding, first-tool-call-only) came from live testing, not
-just design on paper - see REPORT.md, "Architecture".
+just design on paper.
 """
 
 import os

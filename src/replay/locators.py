@@ -1,8 +1,7 @@
 """Resolves a Step's Locator against a live page during replay - tries the
 primary strategy, falls back through the chain if needed. Uses the same
 build_selector as discovery's BrowserTools, so a locator discovery
-validated resolves identically here. See REPORT.md, "Determinism & error
-handling".
+validated resolves identically here.
 """
 
 from playwright.sync_api import Locator as PWLocator

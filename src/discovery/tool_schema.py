@@ -1,7 +1,7 @@
 """The tool schema sent to Claude on every API call - the menu of actions
 it's allowed to request. Claude never calls anything itself; it only ever
 responds with a tool-use block matching one of these shapes, which our own
-code then executes. See REPORT.md, "Architecture".
+code then executes.
 
 Every action tool requires "reasoning" - this is what guarantees
 Locator.reasoning (required in schema.py) is always populated at the

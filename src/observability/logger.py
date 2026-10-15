@@ -1,6 +1,6 @@
 """Writes everything under /evidence/. Every log_event() call runs its
 fields through redact_dict first - the single choke point for redaction,
-so nothing bypasses it regardless of caller. See REPORT.md, "Safety".
+so nothing bypasses it regardless of caller. See the Guardrails section of the README.
 """
 
 import json

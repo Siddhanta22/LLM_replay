@@ -46,10 +46,10 @@ def main() -> None:
         page = browser.new_page()
 
         if args.capability != "login":
-            # Login is a separate, composed capability (see REPORT.md,
-            # "Architecture") - establish the session deterministically
-            # first, so discovery for this capability starts already
-            # authenticated, same as it will during real replay.
+            # Login is a separate, composed capability, so establish the
+            # session deterministically first. Discovery for this capability
+            # then starts already authenticated, same as it will during real
+            # replay.
             evidence.add_secret(os.environ["PARABANK_PASSWORD"])
             page.goto(app_url("index.htm"))
             page.fill('input[name="username"]', os.environ["PARABANK_USERNAME"])

@@ -1,7 +1,6 @@
 """CLI entrypoint for replay. Just wiring - loads the saved artifact(s),
 runs them deterministically via run_chain, prints the structured result.
-No LLM/API key needed here at all - see REPORT.md, "Architecture", for why
-that's the whole point.
+No LLM/API key is needed here at all, which is the whole point.
 
 Usage:
     python -m src.replay.run --capability login

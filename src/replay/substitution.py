@@ -1,7 +1,6 @@
 """Deliberately dumb parameter substitution - a plain string match-and-swap
 of "{name}" tokens, no expression language. More power here means less
-predictable replay, and determinism is the entire point. See REPORT.md,
-"Determinism & error handling".
+predictable replay, and determinism is the entire point.
 """
 
 from typing import Any

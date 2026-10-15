@@ -1,8 +1,8 @@
 """The "observe" channel: render the live page's accessibility tree as text.
 
-Fed to Claude each turn instead of raw HTML or a screenshot - see REPORT.md,
-"Architecture" for why (works on legacy markup with no test ids, since roles
-are inferred from plain HTML semantics, not developer-added attributes).
+Fed to Claude each turn instead of raw HTML or a screenshot. It works on
+legacy markup with no test ids, since roles are inferred from plain HTML
+semantics, not developer-added attributes.
 """
 
 from playwright.sync_api import Page
@@ -38,8 +38,8 @@ def _aria_tree_text(page: Page) -> str:
 def _form_elements_summary(page: Page) -> str:
     """Supplementary grounding the accessibility tree alone doesn't give:
     real id/name/type attributes for form controls. Needed because some
-    elements (e.g. ParaBank's unlabeled textboxes - see REPORT.md,
-    "Determinism & error handling") have no accessible name to reference,
+    elements (e.g. ParaBank's unlabeled textboxes) have no accessible name
+    to reference,
     and the tree's role labels ("textbox", "paragraph") are NOT real HTML
     tags, so they can't be used to build a CSS/XPath locator on their own.
     """

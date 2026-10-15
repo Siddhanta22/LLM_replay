@@ -1,8 +1,7 @@
 """The four actions Claude's tool calls map to: navigate, click, fill,
 select_option, plus read_state. Every method enforces safety first, then
 executes via Playwright, then returns the new accessibility-tree snapshot
-so the caller (the Claude loop) has its next observation. See REPORT.md,
-"Architecture".
+so the caller (the Claude loop) has its next observation.
 """
 
 from dataclasses import dataclass

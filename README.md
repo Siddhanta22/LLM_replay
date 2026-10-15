@@ -186,8 +186,6 @@ benchmarks/            benchmark results
 tests/                 unit tests
 ```
 
-Design notes, including the bugs I found by using it, are in [`REPORT.md`](REPORT.md).
-
 ## Where it falls short
 
 - It has only been tried on ParaBank, with three workflows, and ParaBank is a customer site. I haven't pointed it at anything internal.

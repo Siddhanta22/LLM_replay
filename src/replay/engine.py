@@ -1,7 +1,6 @@
 """The actual replay orchestrator: walks an artifact's steps with real
 Playwright execution, no LLM, then classifies the result into exactly one
-of success / known_outcome / hard_failure. See REPORT.md, "Determinism &
-error handling".
+of success / known_outcome / hard_failure.
 """
 
 import time

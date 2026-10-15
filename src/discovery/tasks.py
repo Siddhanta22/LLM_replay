@@ -1,8 +1,8 @@
 """The concrete discovery tasks: login (composed before any account-services
 capability) and the capabilities themselves. Real target URLs and example
 values, verified against the live site. Each capability's output `extract`
-rules are written here, by hand, against the real page markup. See
-REPORT.md, "Architecture" for why login is separate.
+rules are written here, by hand, against the real page markup. Login is a
+separate capability so it is recorded once and composed before the others.
 """
 
 import os

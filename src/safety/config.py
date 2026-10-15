@@ -2,7 +2,7 @@
 
 Enforced at the execution layer (discovery's tool functions, and the replay
 engine) - not inside Claude's reasoning - so it holds regardless of whether
-an LLM or a fixed artifact requested the action. See REPORT.md, "Safety".
+an LLM or a fixed artifact requested the action.
 """
 
 import json

@@ -1,8 +1,7 @@
 """The human-takeover primitive: pause automation, let a human operate the
 SAME live session directly, block until they signal resume, then hand
 control back. Reused by discovery (stuck), replay (hard failure), and
-risky-action confirmation - one real mechanism, three trigger points. See
-REPORT.md, "Escalation & handoff".
+risky-action confirmation: one real mechanism, three trigger points.
 
 Requires the browser to be launched non-headless - the human needs an
 actual window to interact with.

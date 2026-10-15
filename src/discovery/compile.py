@@ -1,9 +1,8 @@
 """Distills a successful discovery run's raw action log into the clean,
 typed, reusable Artifact that replay will execute forever after. Read the
-raw log exactly once, here - never touched again after this. See
-REPORT.md, "Artifact schema", and project memory for why filtering is
-based on ok=True + dedup rather than Claude's self-reported step indices
-(found ambiguous on a real run).
+raw log exactly once, here, and never touches it again. Filtering is
+based on ok=True + dedup rather than Claude's self-reported step indices,
+which were found ambiguous on a real run.
 """
 
 from src.config import canonicalize
